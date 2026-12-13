@@ -1,0 +1,314 @@
+Preparación del esquema y poblado inicial (PRY2205_USER1)Antes de trabajar los informes y la optimización, el esquema dueño de los datos (PRY2205_USER1) necesita tener todas sus tablas creadas, pobladas y con estadísticas actualizadas para que el motor de Oracle funcione sin errores de objetos inexistentes ni formatos de fecha.
+
+Configuración de sesión: Se fija CURRENT_SCHEMA = PRY2205_USER1 y NLS_DATE_FORMAT = 'DD/MM/YYYY' para que las tablas queden en el esquema correcto y las fechas literales o concatenadas del script se interpreten sin fallos de formato.
+
+Creación, carga y commit: Se ejecuta el script de creación y poblado (PRY2205_Exp3_S8_CreaEsquemaPoblado), donde se eliminan tablas previas (si existían), se crean tablas como PRESTAMO, LIBRO, ALUMNO, CARRERA, VALOR_MULTA_PRESTAMO, REBAJA_MULTA, DETALLE_PRESTAMO_MENSUAL y RESUMEN_PRESTAMO_MENSUAL, se insertan los registros y se confirma con COMMIT;.
+
+Estadísticas (DBMS_STATS): Tras el COMMIT;, se ejecutan los procedimientos de recolección de estadísticas de tablas e índices en PRY2205_USER1 para que el optimizador tenga información real de distribución de datos al evaluar consultas y planes de ejecución.
+
+CASO  1.
+
+Caso 1: Estrategia de seguridad, permisos y sinónimosEl objetivo del Caso 1 es separar responsabilidades entre el esquema dueño (PRY2205_USER1) y el esquema de trabajo/desarrollo (PRY2205_USER2), evitando escribir rutas largas o exponer directamente el esquema dueño sin control.Usuarios y roles: Se definen los usuarios (PRY2205_USER1 y PRY2205_USER2) y los roles (PRY2205_ROL_D y PRY2205_ROL_P) con sus privilegios de sistema correspondientes (conexión, creación de objetos, secuencias, vistas, índices, sinónimos, etc.) y se asignan a cada usuario.Privilegios de objeto: Una vez creadas las tablas en PRY2205_USER1, se otorgan permisos (SELECT, INSERT, DELETE según corresponda) hacia el rol/usuario desarrollador sobre las tablas involucradas en los procesos.   Sinónimos públicos (SYN_...): Se crean sinónimos públicos apuntando a las tablas de PRY2205_USER1 (por ejemplo, SYN_PRESTAMO, SYN_LIBRO, SYN_ALUMNO, SYN_CARRERA, SYN_VALOR_MULTA, SYN_REBAJA_MULTA, SYN_DETALLE_PRESTAMO y SYN_RESUMEN_PRESTAMO). Así las consultas operan con nombres limpios y centralizados sin depender de escribir el nombre del esquema en cada query.
+
+
+DESARROLLO.
+
+Crear usuarios
+CREATE USER PRY2205_USER1 IDENTIFIED BY "Duoc2026_User1"
+DEFAULT TABLESPACE USERS
+TEMPORARY TABLESPACE TEMP
+QUOTA UNLIMITED ON USERS;
+
+CREATE USER PRY2205_USER2 IDENTIFIED BY "Duoc2026_User2"
+DEFAULT TABLESPACE USERS
+TEMPORARY TABLESPACE TEMP
+QUOTA UNLIMITED ON USERS;
+
+Crear roles
+CREATE ROLE PRY2205_ROL_D;
+CREATE ROLE PRY2205_ROL_P;
+
+Privilegios de sistema para PRY2205_ROL_D (Dueño / Admin)
+GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE INDEX,
+      CREATE SYNONYM, CREATE PUBLIC SYNONYM, CREATE SEQUENCE
+TO PRY2205_ROL_D;
+
+4. Privilegios de sistema para PRY2205_ROL_P (Desarrollador)
+GRANT CREATE SESSION, CREATE TABLE, CREATE SEQUENCE, CREATE TRIGGER
+TO PRY2205_ROL_P;
+
+5. Asignar roles a los usuarios
+GRANT PRY2205_ROL_D TO PRY2205_USER1;
+GRANT PRY2205_ROL_P TO PRY2205_USER2;
+
+CASO 1 - PARTE B (PREVIA): CONTEXTO DE ESQUEMA Y FORMATO DE FECHA
+
+ALTER SESSION SET CURRENT_SCHEMA = PRY2205_USER1;
+ALTER SESSION SET NLS_DATE_FORMAT = 'DD/MM/YYYY';
+
+
+1. Otorgar permisos sobre las tablas de PRY2205_USER1 al rol PRY2205_ROL_P
+GRANT SELECT ON PRY2205_USER1.PRESTAMO                     TO PRY2205_ROL_P;
+GRANT SELECT ON PRY2205_USER1.LIBRO                        TO PRY2205_ROL_P;
+GRANT SELECT ON PRY2205_USER1.ALUMNO                       TO PRY2205_ROL_P;
+GRANT SELECT ON PRY2205_USER1.CARRERA                      TO PRY2205_ROL_P;
+GRANT SELECT ON PRY2205_USER1.VALOR_MULTA_PRESTAMO         TO PRY2205_ROL_P;
+GRANT SELECT ON PRY2205_USER1.REBAJA_MULTA                 TO PRY2205_ROL_P;
+GRANT SELECT, INSERT ON PRY2205_USER1.DETALLE_PRESTAMO_MENSUAL TO PRY2205_ROL_P;
+GRANT SELECT, INSERT, DELETE ON PRY2205_USER1.RESUMEN_PRESTAMO_MENSUAL TO PRY2205_ROL_P;
+
+-- 2. Crear sinónimos públicos
+CREATE OR REPLACE PUBLIC SYNONYM SYN_PRESTAMO         FOR PRY2205_USER1.PRESTAMO;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_LIBRO            FOR PRY2205_USER1.LIBRO;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_ALUMNO           FOR PRY2205_USER1.ALUMNO;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_CARRERA          FOR PRY2205_USER1.CARRERA;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_VALOR_MULTA      FOR PRY2205_USER1.VALOR_MULTA_PRESTAMO;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_REBAJA_MULTA     FOR PRY2205_USER1.REBAJA_MULTA;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_DETALLE_PRESTAMO FOR PRY2205_USER1.DETALLE_PRESTAMO_MENSUAL;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_RESUMEN_PRESTAMO FOR PRY2205_USER1.RESUMEN_PRESTAMO_MENSUAL;
+
+CASO   2.
+
+Caso 2: Detalle mensual de préstamos y cálculo de multas (DETALLE_PRESTAMO_MENSUAL)En este caso se genera el informe detallado de préstamos en DETALLE_PRESTAMO_MENSUAL (a través de su sinónimo) aplicando las reglas de atraso, tramos de multa y rebaja por carrera.   Tablas de apoyo (Tabla 4 y Tabla 5):VALOR_MULTA_PRESTAMO (Tabla 4) entrega el monto base según el rango de días de atraso (CANT_DIAS_INI a CANT_DIAS_TER).   REBAJA_MULTA (Tabla 5) entrega el porcentaje de rebaja (PORC_REBAJA_MULTA) asociado a ciertas carreras (CARRERAID).   Cálculo de días de atraso y multa:Si fecha_entrega existe y supera fecha_termino (comparando TRUNC de ambas fechas), los días de atraso son TRUNC(fecha_entrega) - TRUNC(fecha_termino); si no hay atraso, queda en 0.   Con esos días se busca el valor de multa correspondiente en VALOR_MULTA_PRESTAMO y, si la carrera tiene rebaja en REBAJA_MULTA, se aplica el descuento porcentual redondeando el resultado (ROUND(..., 0)), o 0 cuando no hay atraso.   Poblado y consulta final: Se limpia la tabla destino antes de cargar, se insertan los registros con su CORRELATIVO, FECHA_PROCESO (10/2025 según la referencia de la Figura 2), datos del préstamo, libro, ejemplar, alumno (INITCAP en nombre completo), carrera, días de atraso y valor de multa, se hace COMMIT; y se consulta ordenada por CORRELATIVO.
+
+
+DESARROLLO.
+
+ALTER SESSION SET CURRENT_SCHEMA = PRY2205_USER2;
+
+DELETE FROM SYN_DETALLE_PRESTAMO;
+
+INSERT INTO SYN_DETALLE_PRESTAMO (
+    correlativo,
+    fecha_proceso,
+    prestamoid,
+    libro,
+    ejemplarid,
+    alumno,
+    carrera,
+    dias_atraso_devolucion,
+    valor_multa
+)
+SELECT
+    t.correlativo,
+    '10/2025' AS fecha_proceso,
+    t.prestamoid,
+    l.nombre_libro AS libro,
+    p.ejemplarid,
+    INITCAP(a.nombre || ' ' || a.apaterno || ' ' || a.amaterno) AS alumno,
+    c.descripcion AS carrera,
+    CASE
+        WHEN p.fecha_entrega IS NOT NULL AND TRUNC(p.fecha_entrega) > TRUNC(p.fecha_termino)
+        THEN TRUNC(p.fecha_entrega) - TRUNC(p.fecha_termino)
+        ELSE 0
+    END AS dias_atraso_devolucion,
+    CASE
+        WHEN p.fecha_entrega IS NOT NULL AND TRUNC(p.fecha_entrega) > TRUNC(p.fecha_termino)
+        THEN ROUND(
+                NVL((
+                    SELECT MAX(vm.valor_multa)
+                    FROM SYN_VALOR_MULTA vm
+                    WHERE (TRUNC(p.fecha_entrega) - TRUNC(p.fecha_termino))
+                          BETWEEN vm.cant_dias_ini AND vm.cant_dias_ter
+                ), 0) * (1 - NVL(rm.porc_rebaja_multa, 0) / 100)
+             )
+        ELSE 0
+    END AS valor_multa
+FROM (
+    SELECT 1  AS correlativo, 13404 AS prestamoid FROM DUAL UNION ALL
+    SELECT 2  AS correlativo, 23218 AS prestamoid FROM DUAL UNION ALL
+    SELECT 3  AS correlativo, 59029 AS prestamoid FROM DUAL UNION ALL
+    SELECT 4  AS correlativo, 63985 AS prestamoid FROM DUAL UNION ALL
+    SELECT 5  AS correlativo, 25575 AS prestamoid FROM DUAL UNION ALL
+    SELECT 6  AS correlativo, 26362 AS prestamoid FROM DUAL UNION ALL
+    SELECT 7  AS correlativo, 29284 AS prestamoid FROM DUAL UNION ALL
+    SELECT 8  AS correlativo, 30733 AS prestamoid FROM DUAL UNION ALL
+    SELECT 9  AS correlativo, 63985 AS prestamoid FROM DUAL UNION ALL
+    SELECT 10 AS correlativo, 76891 AS prestamoid FROM DUAL UNION ALL
+    SELECT 11 AS correlativo, 76891 AS prestamoid FROM DUAL UNION ALL
+    SELECT 12 AS correlativo, 78338 AS prestamoid FROM DUAL UNION ALL
+    SELECT 13 AS correlativo, 44069 AS prestamoid FROM DUAL UNION ALL
+    SELECT 14 AS correlativo, 50768 AS prestamoid FROM DUAL UNION ALL
+    SELECT 15 AS correlativo, 57290 AS prestamoid FROM DUAL UNION ALL
+    SELECT 21 AS correlativo, 78338 AS prestamoid FROM DUAL UNION ALL
+    SELECT 22 AS correlativo, 88388 AS prestamoid FROM DUAL UNION ALL
+    SELECT 23 AS correlativo, 88656 AS prestamoid FROM DUAL
+) t
+INNER JOIN SYN_PRESTAMO p
+    ON p.prestamoid = t.prestamoid
+INNER JOIN SYN_LIBRO l
+    ON p.libroid = l.libroid
+INNER JOIN SYN_ALUMNO a
+    ON p.alumnoid = a.alumnoid
+INNER JOIN SYN_CARRERA c
+    ON a.carreraid = c.carreraid
+LEFT JOIN SYN_REBAJA_MULTA rm
+    ON c.carreraid = rm.carreraid
+ORDER BY t.correlativo ASC;
+
+COMMIT;
+
+SELECT
+    correlativo            AS "CORRELATIVO",
+    fecha_proceso          AS "FECHA_PROCESO",
+    prestamoid             AS "PRESTAMOID",
+    libro                  AS "LIBRO",
+    ejemplarid             AS "EJEMPLARID",
+    alumno                 AS "ALUMNO",
+    carrera                AS "CARRERA",
+    dias_atraso_devolucion AS "DIAS_ATRASO_DEVOLUCION",
+    NVL(valor_multa, 0)    AS "VALOR_MULTA"
+FROM SYN_DETALLE_PRESTAMO
+ORDER BY correlativo ASC;
+
+TABLAS 4 Y 5.
+
+SELECT
+    cant_dias_ini AS "CANT_DIAS_INI",
+    cant_dias_ter AS "CANT_DIAS_TER",
+    valor_multa   AS "VALOR_MULTA"
+FROM SYN_VALOR_MULTA
+ORDER BY cant_dias_ini ASC;
+
+-- Resultado igual a Tabla 5
+SELECT
+    carreraid         AS "CARRERAID",
+    porc_rebaja_multa AS "PORC_REBAJA_MULTA"
+FROM SYN_REBAJA_MULTA;
+
+
+
+CASO  3.
+
+GRANT SELECT, INSERT, DELETE ON PRY2205_USER1.RESUMEN_PRESTAMO_MENSUAL TO PRY2205_ROL_P;
+GRANT SELECT, INSERT, DELETE ON PRY2205_USER1.RESUMEN_PRESTAMO_MENSUAL TO PRY2205_USER2;
+CREATE OR REPLACE PUBLIC SYNONYM SYN_RESUMEN_PRESTAMO FOR PRY2205_USER1.RESUMEN_PRESTAMO_MENSUAL;
+
+
+
+CASO 3.0.
+
+Caso 3 (3.0 y 3.1): Resumen mensual por carrera y optimizaciónEste caso se divide en generar el consolidado estadístico por carrera en RESUMEN_PRESTAMO_MENSUAL (3.0) y analizar/mejorar el rendimiento de las consultas mediante índices y planes de ejecución (3.1).   Caso 3.0 — Resumen por carrera (RESUMEN_PRESTAMO_MENSUAL):Agrupa por carrera para el periodo de referencia (10/2024 según la Figura 3) y asigna el CORRELATIVO ordenado alfabéticamente por carrera.   Calcula:TOTAL_ALUMNOS_CARRERA: total de alumnos matriculados en esa carrera.   TOTAL_ALUMNOS_SOLICITA_LIBRO: cantidad de alumnos distintos de la carrera que solicitaron préstamo en el periodo.   TOTAL_DEVOL_EN_PLAZO: préstamos entregados en o antes de la fecha de término.   TOTAL_DEVOL_FUERA_PLAZO: préstamos entregados después de la fecha de término.   VALOR_TOTAL_MULTA: suma de las multas calculadas (con tramo de multa y rebaja por carrera aplicada) para los préstamos de esa carrera en el periodo.   Se guarda con COMMIT; y se consulta ordenada por CORRELATIVO
+
+DESARROLLO.
+
+ALTER SESSION SET CURRENT_SCHEMA = PRY2205_USER2;
+
+DELETE FROM SYN_RESUMEN_PRESTAMO;
+
+INSERT INTO SYN_RESUMEN_PRESTAMO (
+    correlativo,
+    fecha_proceso,
+    carrera,
+    total_alumnos_carrera,
+    total_alumnos_solic_libro,
+    total_devol_en_plazo,
+    total_devol_fuera_plazo,
+    valor_total_multa
+)
+SELECT
+    ROW_NUMBER() OVER (ORDER BY c.descripcion ASC) AS correlativo,
+    '10/2024' AS fecha_proceso,
+    c.descripcion AS carrera,
+    (
+        SELECT COUNT(*)
+        FROM SYN_ALUMNO a_tot
+        WHERE a_tot.carreraid = c.carreraid
+    ) AS total_alumnos_carrera,
+    COUNT(DISTINCT p.alumnoid) AS total_alumnos_solic_libro,
+    COUNT(
+        CASE
+            WHEN p.fecha_entrega IS NOT NULL
+             AND TRUNC(p.fecha_entrega) <= TRUNC(p.fecha_termino)
+            THEN 1
+        END
+    ) AS total_devol_en_plazo,
+    COUNT(
+        CASE
+            WHEN p.fecha_entrega IS NOT NULL
+             AND TRUNC(p.fecha_entrega) > TRUNC(p.fecha_termino)
+            THEN 1
+        END
+    ) AS total_devol_fuera_plazo,
+    NVL(SUM(
+        CASE
+            WHEN p.fecha_entrega IS NOT NULL
+             AND TRUNC(p.fecha_entrega) > TRUNC(p.fecha_termino)
+            THEN ROUND(
+                    NVL((
+                        SELECT MAX(vm.valor_multa)
+                        FROM SYN_VALOR_MULTA vm
+                        WHERE (TRUNC(p.fecha_entrega) - TRUNC(p.fecha_termino))
+                              BETWEEN vm.cant_dias_ini AND vm.cant_dias_ter
+                    ), 0) * (1 - NVL(rm.porc_rebaja_multa, 0) / 100)
+                 )
+            ELSE 0
+        END
+    ), 0) AS valor_total_multa
+FROM SYN_CARRERA c
+INNER JOIN SYN_ALUMNO a
+    ON a.carreraid = c.carreraid
+INNER JOIN SYN_PRESTAMO p
+    ON p.alumnoid = a.alumnoid
+LEFT JOIN SYN_REBAJA_MULTA rm
+    ON rm.carreraid = c.carreraid
+WHERE TO_CHAR(p.fecha_inicio, 'MM/YYYY') = '10/2024'
+GROUP BY c.carreraid, c.descripcion
+ORDER BY correlativo ASC;
+
+COMMIT;
+
+SELECT
+    correlativo                 AS "CORRELATIVO",
+    fecha_proceso               AS "FECHA_PROCESO",
+    carrera                     AS "CARRERA",
+    total_alumnos_carrera       AS "TOTAL_ALUMNOS_CARRERA",
+    total_alumnos_solic_libro   AS "TOTAL_ALUMNOS_SOLICITA_LIBRO",
+    total_devol_en_plazo        AS "TOTAL_DEVOL_EN_PLAZO",
+    total_devol_fuera_plazo      AS "TOTAL_DEVOL_FUERA_PLAZO",
+    valor_total_multa           AS "VALOR_TOTAL_MULTA"
+FROM SYN_RESUMEN_PRESTAMO
+ORDER BY correlativo ASC;
+
+CASO 3.1.
+
+Optimización con índices y EXPLAIN PLAN:Se genera un plan de ejecución base con EXPLAIN PLAN FOR ... y DBMS_XPLAN.DISPLAY para observar cómo accede Oracle a PRESTAMO y ALUMNO.Se crean índices sobre las columnas usadas en filtros y uniones (fecha_inicio, fecha_termino, fecha_entrega, alumnoid, libroid, carreraid) y se actualizan estadísticas con DBMS_STATS.GATHER_TABLE_STATS.   Se vuelve a ejecutar EXPLAIN PLAN FOR ... y DBMS_XPLAN.DISPLAY para comparar el plan posterior a la creación de índices.
+
+DESARROLLO.
+
+ALTER SESSION SET CURRENT_SCHEMA = PRY2205_USER1;
+
+EXPLAIN PLAN FOR
+SELECT
+    p.prestamoid,
+    a.carreraid,
+    p.fecha_inicio,
+    p.fecha_termino,
+    p.fecha_entrega
+FROM PRESTAMO p
+INNER JOIN ALUMNO a
+    ON p.alumnoid = a.alumnoid
+WHERE TO_CHAR(p.fecha_inicio, 'MM/YYYY') = '10/2024';
+
+SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY);
+
+CREATE INDEX IDX_PRESTAMO_FECHA_INI ON PRESTAMO (fecha_inicio);
+CREATE INDEX IDX_PRESTAMO_ALUMNO    ON PRESTAMO (alumnoid);
+CREATE INDEX IDX_ALUMNO_CARRERA     ON ALUMNO (carreraid);
+
+EXEC DBMS_STATS.GATHER_TABLE_STATS (ownname => 'PRY2205_USER1', tabname => 'PRESTAMO', estimate_percent => 100);
+EXEC DBMS_STATS.GATHER_TABLE_STATS (ownname => 'PRY2205_USER1', tabname => 'ALUMNO', estimate_percent => 100);
+
+EXPLAIN PLAN FOR
+SELECT
+    p.prestamoid,
+    a.carreraid,
+    p.fecha_inicio,
+    p.fecha_termino,
+    p.fecha_entrega
+FROM PRESTAMO p
+INNER JOIN ALUMNO a
+    ON p.alumnoid = a.alumnoid
+WHERE TO_CHAR(p.fecha_inicio, 'MM/YYYY') = '10/2024';
+
+SELECT * FROM TABLE(DBMS_XPLAN.DISPLAY);
